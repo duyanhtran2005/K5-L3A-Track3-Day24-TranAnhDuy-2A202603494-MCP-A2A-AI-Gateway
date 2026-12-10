@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182b3b;font:14px system-ui}main{padding:22px}
+h1{font-size:24px;margin:0 0 10px}h2{font-size:16px;margin:0 0 9px}p{margin:6px 0}
+.summary,.cols{display:grid;gap:12px;margin:14px 0}.summary{grid-template-columns:repeat(3,1fr)}
+.cols{grid-template-columns:1fr 1fr}article{padding:15px;background:#f1f5f8;border:1px solid #d4e0e8;border-radius:8px;min-width:0}
+small{color:#4c6579}strong{display:block;margin-top:4px;font-size:17px;overflow-wrap:anywhere}
+ul{margin:0;padding-left:18px}li{padding:4px 0;overflow-wrap:anywhere}li time{color:#526776}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}select,button{font:inherit;border:1px solid #9db2c1;border-radius:6px;padding:7px}
+button{color:white;background:#276655;cursor:pointer}button:disabled{opacity:.5;cursor:default}
+#status{color:#215c48}@media(max-width:700px){.summary,.cols{grid-template-columns:1fr}}
+</style>
+<main>
+<h1 id="case">Đang tải hồ sơ</h1>
+<div class="summary">
+  <article><small>Kết luận</small><strong id="issue">—</strong></article>
+  <article><small>Đề xuất hoàn</small><strong id="refund">—</strong></article>
+  <article><small>Trách nhiệm</small><strong id="parties">—</strong></article>
+</div>
+<div class="controls">
+  <label for="reason">Lý do duyệt lại</label>
+  <select id="reason"><option value="SOURCE_CONFLICT">Xung đột nguồn</option>
+  <option value="CHECK_REFUND">Kiểm tra tiền hoàn</option></select>
+  <button type="button" id="flag" disabled>Đánh dấu</button>
+  <p id="status" role="status"></p>
+</div>
+<div class="cols">
+  <article><h2>Timeline</h2><ul id="timeline"></ul></article>
+  <article><h2>Evidence và agent</h2><ul id="evidence"></ul>
+  <h2>Dòng hoàn tiền</h2><ul id="lines"></ul>
+  <h2>Xung đột dữ liệu</h2><ul id="conflicts"></ul></article>
+</div>
+</main>
+<script>
+const get = id => document.getElementById(id);
+let current;
+let seq = 0;
+const pending = new Map();
+const post = message => window.parent.postMessage({jsonrpc:'2.0',...message},'*');
+const notify = (method,params) => post({method,params});
+function rpc(method,params) {
+  const id=++seq;
+  return new Promise((resolve,reject) => {
+    const timer=setTimeout(() => {pending.delete(id);reject(new Error('Host không phản hồi'));},8000);
+    pending.set(id,{resolve,reject,timer});post({id,method,params});
+  });
+}
+const list = (id,rows,empty) => {
+  const element=get(id);
+  element.replaceChildren();
+  for(const row of (rows.length ? rows : [empty])) {
+    const item=document.createElement('li');item.textContent=row;element.append(item);
+  }
+};
+const brl = value => new Intl.NumberFormat('vi-VN',{style:'currency',currency:'BRL'}).format(value);
+function render(value) {
+  current=value.case_id;
+  get('case').textContent=current;
+  const a=value.assessment;
+  get('issue').textContent=a.primary_issue+' · '+Math.round(a.confidence*100)+'%';
+  get('refund').textContent=brl(value.financial_resolution.recommended_refund_brl);
+  get('parties').textContent=value.responsible_parties.map(p=>p.party_type).join(', ') || '—';
+  list('timeline',value.timeline.map(e=>e.occurred_at.slice(11,19)+' UTC · '+e.actor+' · '+e.event_type+
+    (e.decision_code ? ' · '+e.decision_code : '')),'Chưa có sự kiện');
+  list('evidence',value.evidence_refs.map(e=>e.evidence_ref+' · '+
+    (e.linked?e.actors.join(', '):'không liên kết')),'Chưa có evidence');
+  list('lines',value.financial_resolution.refund_lines.map(r=>r.reason_code+' · '+brl(r.amount_brl)),'Không có');
+  list('conflicts',value.data_conflicts.map(c=>c.field+' · chọn '+(c.selected_source||'chưa xác định')),'Không có');
+  get('flag').disabled=false;
+}
+window.addEventListener('message',event=>{
+  const data=event.data;
+  if(event.source!==window.parent || data?.jsonrpc!=='2.0')return;
+  if(pending.has(data.id)) {
+    const entry=pending.get(data.id);pending.delete(data.id);clearTimeout(entry.timer);
+    if(data.error) entry.reject(new Error(data.error.message));else entry.resolve(data.result);
+  } else if(data.method==='ui/notifications/tool-input') {
+    current=undefined;get('flag').disabled=true;get('status').textContent='';
+  } else if(data.method==='ui/notifications/tool-result') {
+    const value=data.params?.structuredContent||data.params?.structured_content;
+    if(value)render(value);
+  }
+});
+get('flag').addEventListener('click',async()=>{
+  const caseId=current;get('flag').disabled=true;
+  try {
+    const result=await rpc('tools/call',{name:'flag_case',arguments:{case_id:caseId,reason_code:get('reason').value}});
+    const flag=result.structuredContent||result.structured_content;
+    if(current===caseId)get('status').textContent=flag.created?'Đã đánh dấu '+caseId:'Hồ sơ đã có cờ này';
+  } catch(error){if(current===caseId)get('status').textContent=error.message;}
+  finally{if(current===caseId)get('flag').disabled=false;}
+});
+rpc('ui/initialize',{protocolVersion:'2026-01-26',appCapabilities:{},
+  appInfo:{name:'Case Review',version:'1.0'}}).then(()=>{
+  notify('ui/notifications/initialized',{});
+  const resize=()=>notify('ui/notifications/size-changed',{
+    width:document.body.scrollWidth,height:get('case').closest('main').offsetHeight
+  });
+  new ResizeObserver(resize).observe(get('case').closest('main'));
+}).catch(error=>{get('status').textContent=error.message;});
+</script>
+</html>

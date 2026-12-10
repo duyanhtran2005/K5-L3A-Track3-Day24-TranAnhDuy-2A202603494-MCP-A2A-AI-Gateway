@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điều tra khiếu nại · AG-UI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f6;color:#192a3c;font:15px system-ui}
+main{max-width:1240px;margin:28px auto;padding:0 24px}
+header{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap}
+h1{margin:6px 0;font-size:34px;letter-spacing:-.045em}small{color:#315d73;font-weight:700}h2{margin:0 0 12px;font-size:19px}
+form,.badges,.quick{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+button,select,input{font:inherit;border:1px solid #a2b5c7;padding:8px 11px;border-radius:7px}
+button{background:#184b66;color:white;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+.grid{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:14px;margin-top:15px}
+section{background:white;border:1px solid #c5d3df;border-radius:11px;padding:17px;min-width:0}
+.badges{margin-top:14px}.pill{background:#dbe9f1;border-radius:6px;padding:4px 8px;color:#21465f}
+ol{margin:0;padding-left:23px}li{margin-bottom:6px;overflow-wrap:anywhere}#timeline{max-height:415px;overflow:auto}
+#tools{margin:0 0 12px;padding:9px 10px;background:#eff5f8;border-radius:7px}
+#chat{height:340px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px;margin-bottom:8px}
+.bubble{align-self:start;margin:0;padding:9px 12px;border-radius:8px;background:#eaf2f7;max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
+.user{background:#dce9dc;align-self:end}.quick button{color:#204963;background:white}
+#question{flex:1;min-width:120px}#output{margin:9px 0 0;overflow-wrap:anywhere}#retryDetail{color:#88500b;margin:6px 0 12px}
+#alert{color:#9c2921}@media(max-width:760px){.grid{grid-template-columns:1fr}}
+</style>
+<main>
+<header>
+<div><small>AG-UI · DAY 24</small><h1>Điều tra khiếu nại</h1></div>
+<form id="investigate"><label for="caseId">Hồ sơ</label><select id="caseId"></select>
+<button id="run" disabled>Điều tra</button></form>
+</header>
+<div class="badges"><span id="status" class="pill" role="status">Sẵn sàng</span>
+<span id="retries" class="pill">Retry: 0</span></div>
+<p id="output"></p><p id="alert" role="alert"></p>
+<div class="grid">
+<section><h2>Timeline</h2><p id="tools">Chưa gọi tool</p><p id="retryDetail" hidden></p><ol id="timeline"></ol></section>
+<section><h2>Hỏi về kết quả</h2><div id="chat" aria-live="polite"></div>
+<div class="quick"><button type="button" disabled>Hoàn bao nhiêu?</button>
+<button type="button" disabled>Ai chịu trách nhiệm?</button>
+<button type="button" disabled>Bằng chứng nào?</button></div>
+<form id="ask"><input id="question" placeholder="Câu hỏi tiếp theo" aria-label="Câu hỏi tiếp theo" required disabled>
+<button id="send" disabled>Gửi</button></form></section>
+</div>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const quick=Array.from(document.querySelectorAll('.quick button'));
+const threadId=crypto.randomUUID();
+let state={status:'idle',retries:0};
+let busy=false;
+let fail=false;
+const tools=new Map(), messages=new Map();
+const stepNames=new Set();
+function toggle(){
+  byId('run').disabled=busy||!byId('caseId').value;
+  for(const item of [byId('question'),byId('send'),...quick]) {
+    item.disabled=busy||state.status!=='done';
+  }
+}
+function bubble(text,role){
+  const node=document.createElement('p');node.className='bubble '+role;node.textContent=text;
+  byId('chat').append(node);byId('chat').scrollTop=byId('chat').scrollHeight;return node;
+}
+function show(){
+  byId('status').textContent=({idle:'Sẵn sàng',running:'Đang điều tra',done:'Hoàn tất',error:'Lỗi'})[state.status];
+  byId('retries').textContent='Retry: '+state.retries;
+  const o=state.output;
+  byId('output').textContent=o ? o.assessment.primary_issue+' · '+
+    o.financial_resolution.recommended_refund_brl.toFixed(2)+' BRL' : '';
+  toggle();
+}
+function timeline(e){
+  const row=document.createElement('li');
+  row.textContent=[e.occurred_at.slice(11,19)+' UTC',e.actor,e.event_type,e.tool_name||e.decision_code].filter(Boolean).join(' · ');
+  byId('timeline').append(row);
+}
+function applyPatch(op){
+  if(op.op==='add'&&op.path==='/timeline/-'){state.timeline.push(op.value);timeline(op.value);return;}
+  if(op.op==='replace'&&['/status','/output','/retries'].includes(op.path)){
+    state[op.path.slice(1)]=op.value;show();return;
+  }
+  throw new Error('JSON Patch không hợp lệ');
+}
+function showTools(){
+  const pending=Array.from(tools.values()).filter(t=>!t.done);
+  const current=pending.at(-1);
+  byId('tools').textContent=current
+    ? 'Đang gọi '+current.name+(stepNames.size?' · '+Array.from(stepNames).join(', '):'')
+    : tools.size+' lượt gọi MCP đã kết thúc';
+}
+function consume(event){
+  switch(event.type){
+    case 'STATE_SNAPSHOT':
+      state=event.snapshot;byId('timeline').replaceChildren();state.timeline.forEach(timeline);show();break;
+    case 'STATE_DELTA': event.delta.forEach(applyPatch);break;
+    case 'STEP_STARTED': stepNames.add(event.stepName);showTools();break;
+    case 'STEP_FINISHED': stepNames.delete(event.stepName);showTools();break;
+    case 'TOOL_CALL_START': tools.set(event.toolCallId,{name:event.toolCallName,done:false});showTools();break;
+    case 'TOOL_CALL_END': tools.get(event.toolCallId).done=true;showTools();break;
+    case 'CUSTOM':
+      if(event.name==='mcp_retry'){
+        byId('retryDetail').hidden=false;byId('retryDetail').textContent='Đã thử lại '+event.value.tool+
+          ' sau '+event.value.delayMs+' ms.';
+      }
+      break;
+    case 'TEXT_MESSAGE_START': messages.set(event.messageId,bubble('','assistant'));break;
+    case 'TEXT_MESSAGE_CONTENT':
+      messages.get(event.messageId).textContent+=event.delta;
+      byId('chat').scrollTop=byId('chat').scrollHeight;break;
+    case 'TEXT_MESSAGE_END': messages.delete(event.messageId);break;
+    case 'RUN_ERROR': fail=true;byId('alert').textContent=event.message;break;
+  }
+}
+async function stream(props,messages){
+  busy=true;fail=false;byId('alert').textContent='';toggle();
+  try {
+    const res=await fetch('/agent',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({threadId,runId:crypto.randomUUID(),state:{},messages,tools:[],
+        context:[],forwardedProps:props})});
+    if(!res.ok||!res.body)throw new Error('Không mở được stream ('+res.status+')');
+    const reader=res.body.getReader(), decoder=new TextDecoder();
+    let buffer='',terminal=false;
+    while(true){
+      const {done,value}=await reader.read();
+      buffer+=decoder.decode(value,{stream:!done});
+      let match;
+      while((match=/\r?\n\r?\n/.exec(buffer))){
+        const frame=buffer.slice(0,match.index);buffer=buffer.slice(match.index+match[0].length);
+        const payload=frame.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).replace(/^ /,'')).join('\n');
+        if(payload){
+          const event=JSON.parse(payload);consume(event);
+          terminal=event.type==='RUN_FINISHED'||event.type==='RUN_ERROR';
+        }
+      }
+      if(done)break;
+    }
+    if(!terminal)throw new Error('Stream kết thúc sớm');
+  } catch(error){fail=true;byId('alert').textContent=error.message;}
+  finally{if(fail&&props.caseId)state.status='error';busy=false;show();}
+}
+byId('investigate').addEventListener('submit',event=>{
+  event.preventDefault();if(busy)return;
+  byId('chat').replaceChildren();byId('timeline').replaceChildren();
+  byId('retryDetail').hidden=true;byId('tools').textContent='Chưa gọi tool';
+  tools.clear();messages.clear();stepNames.clear();state={status:'running',retries:0};
+  show();stream({caseId:byId('caseId').value},[]);
+});
+function ask(text){
+  if(busy||state.status!=='done'||!text.trim())return;
+  bubble(text,'user');stream({},[{id:crypto.randomUUID(),role:'user',content:text}]);
+}
+byId('ask').addEventListener('submit',event=>{
+  event.preventDefault();const field=byId('question');ask(field.value);field.value='';
+});
+for(const button of quick)button.addEventListener('click',()=>ask(button.textContent));
+fetch('/cases').then(r=>r.json()).then(ids=>{
+  const select=byId('caseId');for(const id of ids)select.add(new Option(id,id));
+  if(ids.includes('L3A_MOCK_021'))select.value='L3A_MOCK_021';toggle();
+}).catch(error=>{byId('alert').textContent=error.message;});
+</script>
+</html>

@@ -95,8 +95,26 @@ Evidence từ lần `final` theo thứ tự ghi trong trace.
 
 Codex đọc hướng dẫn, hỗ trợ viết workflow, chạy test và kiểm thử dev, soạn kiến trúc và đối chiếu số đo, evidence trong báo cáo. Quy tắc nghiệp vụ lấy từ `docs/GUIDE.md` và các phản hồi `get_policy` của MCP Evidence Gateway. Tham chiếu thêm `docs/mock-server.md`, `docs/resilience.md`, `RULES.md` và `SUBMISSION.md`.
 
-Không có người khác hỗ trợ.
+Codex cũng hỗ trợ triển khai hai demo bonus, chạy test và chụp ảnh trong trình duyệt. Không có người khác hỗ trợ.
 
 ## 6. Bonus
 
-Chưa thực hiện phần bonus.
+Lệnh chạy và test của hai demo có trong [hướng dẫn bonus](../../advanced/README.md).
+
+### 6.1 MCP Apps
+
+Server `case-review` đọc output và trace của lần `final`. Host local hiển thị kết luận, số tiền hoàn, các mốc điều tra và agent gắn với từng ref. Mình mở ba hồ sơ `L3A_MOCK_007`, `L3A_MOCK_022` và `L3A_MOCK_021` trong trình duyệt. Với hồ sơ `021`, mình đánh dấu `SOURCE_CONFLICT` để xem lại hai nguồn ngày giao.
+
+Test dùng MCP client in-process để kiểm metadata của tool, MIME của resource, ref thiếu liên kết, ID sai định dạng và cờ trùng. Gọi `flag_case` hai lần với cùng case và lý do chỉ ghi một dòng. Cờ demo lưu riêng ở `advanced/mcp_apps/review/flags.jsonl`.
+
+![MCP Apps hiển thị giao trễ, hoàn 14.10 BRL và xác nhận đã đánh dấu hồ sơ 021](../../advanced/mcp_apps/demo.png)
+
+### 6.2 AG-UI
+
+Demo chạy `solve_case` qua MCP và phát timeline theo SSE. Sau khi điều tra xong, chat lấy kết quả trong cùng `threadId`. Với mock server chạy `--fault-rate 0.05`, lượt được chụp đã thử lại `get_order_items` một lần sau 567 ms và kết thúc ở trạng thái hoàn tất. Câu hỏi “Hoàn bao nhiêu?” nhận câu trả lời 14.10 BRL cho `L3A_MOCK_021`.
+
+Test kiểm thứ tự sự kiện của run, tool, step và tin nhắn. Phát lại snapshot và các JSON Patch cho ra `status="done"` và đúng case. Test hỏi tiếp xác nhận chat dùng output đã lưu, còn test solver lỗi xác nhận stream kết thúc bằng `RUN_ERROR`. Demo ghi trace và audit vào file riêng.
+
+![AG-UI hiển thị một retry, timeline điều tra và câu trả lời hoàn 14.10 BRL](../../advanced/ag_ui/demo.png)
+
+Lệnh `python -m pytest -q tests advanced` cho kết quả 68 test pass, gồm 65 test của bài chính và 3 test bonus.

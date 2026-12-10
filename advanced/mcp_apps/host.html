@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case Review · MCP Apps</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f6;color:#17283c;font:16px system-ui}
+main{max-width:1150px;margin:32px auto;padding:0 24px}header{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:20px;flex-wrap:wrap}
+h1{margin:6px 0 0;font-size:34px;letter-spacing:-.04em}label{display:flex;gap:8px;align-items:center}select{background:white;padding:9px;border:1px solid #aab9c7;border-radius:7px;font:inherit}
+small{color:#235f54;font-weight:700}iframe{display:block;border:1px solid #c5d2de;border-radius:12px;width:100%;height:670px;background:white}
+</style>
+<main>
+<header><div><small>MCP APPS · DAY 24</small><h1>Duyệt hồ sơ khiếu nại</h1></div>
+<label>Hồ sơ <select id="cases" aria-label="Hồ sơ"></select></label></header>
+<p id="notice" role="status"></p>
+<iframe title="MCP Apps case review" id="app" sandbox="allow-scripts" src="/view"></iframe>
+</main>
+<script>
+const frame = document.querySelector('#app');
+const cases = document.querySelector('#cases');
+const notice = document.querySelector('#notice');
+const send = message => frame.contentWindow.postMessage({jsonrpc:'2.0',...message}, '*');
+let ready = false;
+let requestNumber = 0;
+async function tool(name, args) {
+  const response = await fetch('/tools/' + name, {
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(args)
+  });
+  const data = await response.json();
+  if (!response.ok || data.isError || data.is_error) {
+    throw new Error(data.error || data.content?.[0]?.text || 'MCP tool error');
+  }
+  return data;
+}
+function notify(method, params) { send({method,params}); }
+async function review() {
+  if (!ready || !cases.value) return;
+  const request = ++requestNumber;
+  const args = {case_id:cases.value};
+  notify('ui/notifications/tool-input',{arguments:args});
+  try {
+    const result = await tool('review_case',args);
+    if (request === requestNumber) notify('ui/notifications/tool-result',result);
+  } catch (error) { if (request === requestNumber) notice.textContent = error.message; }
+}
+window.addEventListener('message', async event => {
+  const message = event.data;
+  if (event.source !== frame.contentWindow || message?.jsonrpc !== '2.0') return;
+  const {id,method,params} = message;
+  if (method === 'ui/initialize') {
+    send({id,result:{protocolVersion:'2026-01-26',
+      hostInfo:{name:'Day 24 local host',version:'1.0'},hostCapabilities:{serverTools:{}}}});
+  } else if (method === 'ui/notifications/initialized') {
+    ready = true;
+    review();
+  } else if (method === 'ui/notifications/size-changed') {
+    const height = Number(params?.height);
+    if (Number.isFinite(height)) frame.style.height = Math.max(450,Math.min(1600,height+8))+'px';
+  } else if (method === 'tools/call' && id !== undefined) {
+    try {
+      if (params?.name !== 'flag_case' || params.arguments?.case_id !== cases.value) {
+        throw new Error('Chỉ đánh dấu được hồ sơ đang mở');
+      }
+      send({id,result:await tool('flag_case',params.arguments)});
+    } catch (error) { send({id,error:{code:-32000,message:error.message}}); }
+  }
+});
+cases.addEventListener('change',review);
+tool('list_cases',{}).then(data => {
+  for (const id of (data.structuredContent || data.structured_content).case_ids) {
+    cases.add(new Option(id,id));
+  }
+  if (Array.from(cases.options).some(option => option.value==='L3A_MOCK_021')) {
+    cases.value='L3A_MOCK_021';
+  }
+  if (cases.options.length === 0) notice.textContent='Chưa có kết quả Day 24.';
+  review();
+}).catch(error => { notice.textContent=error.message; });
+</script>
+</html>
