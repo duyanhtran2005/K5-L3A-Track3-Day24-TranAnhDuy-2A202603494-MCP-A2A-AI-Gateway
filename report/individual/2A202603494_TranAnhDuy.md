@@ -4,7 +4,7 @@ Fork: <https://github.com/duyanhtran2005/K5-L3A-Track3-Day24-TranAnhDuy-2A202603
 
 ## 0. Dự đoán trước thí nghiệm
 
-Commit dự đoán: <điền mã commit sau khi commit mục này>
+Commit dự đoán `a6a221e` lúc 21:40:22 ngày 10/12/2026 (UTC+7). Lần chạy thí nghiệm đầu tiên hoàn tất lúc 21:42:52 cùng ngày.
 
 | Điều kiện | Dự đoán `retries` | Dự đoán `fallback_cases` | Vì sao |
 |---|---:|---:|---|
@@ -14,19 +14,19 @@ Commit dự đoán: <điền mã commit sau khi commit mục này>
 
 Các dự đoán tính theo xác suất lỗi độc lập trên từng lần gọi. Số fallback làm tròn từ số request dự kiến hết lượt. Hai request hết lượt trong cùng một case không tạo hai fallback.
 
-Đối chiếu với số đo: <điền chênh lệch retry và fallback cho từng điều kiện sau khi chạy>
+Ở `fault=0`, cả retry và fallback đều bằng 0 như dự đoán. Ở `fault=0.05`, số retry là 25, cao hơn dự đoán 7 lượt, còn fallback vẫn bằng 0. Ở `fault=0.2`, số retry là 90, cao hơn dự đoán 8 lượt, và 4 case fallback, nhiều hơn dự đoán 1 case. Dự đoán dùng kỳ vọng từ xác suất tiêm 503. Mỗi lần chạy lấy một mẫu ngẫu nhiên và CLI dừng gọi các tool còn lại của case khi một request hết lượt thử.
 
 ## 1. Thí nghiệm độ bền
 
 | `note` | `workflow_sha` | `requests` | `server_calls` | `retries` | `failures` | `fallback_cases` |
 |---|---|---:|---:|---:|---:|---:|
-| `fault=0` | <điền từ results/runs.csv> | — | — | — | — | — |
-| `fault=0.05` | <điền từ results/runs.csv> | — | — | — | — | — |
-| `fault=0.2` | <điền từ results/runs.csv> | — | — | — | — | — |
+| `fault=0` | `e140fb1567fc` | 342 | 342 | 0 | 0 | 0 |
+| `fault=0.05` | `e140fb1567fc` | 342 | 367 | 25 | 0 | 0 |
+| `fault=0.2` | `e140fb1567fc` | 334 | 424 | 90 | 4 | 4 |
 
-- So sánh số lượt retry và số case fallback ở 3 mức lỗi. <điền số đo và mức lỗi bắt đầu có fallback>
-- Tính `server_calls - requests` ở từng mức rồi đối chiếu với `retries` và `cache_hits`. <điền từ CSV>
-- Ở `fault=0.2`, case hết lượt gọi nguồn sẽ xuống `insufficient_evidence` với confidence 0.2 và hoàn 0 BRL. <điền case_id theo dòng Fallback cases hoặc ghi 0 nếu lần chạy không có fallback>
+- Ở `fault=0`, không có retry hay fallback. Ở `fault=0.05`, gateway đã dùng 25 lượt retry và cả 100 case đều kết thúc mà không cần fallback do lỗi tool. Ở `fault=0.2`, gateway retry 90 lượt và 4 trong 100 case cần fallback vì có request hết cả 3 lần gọi.
+- Chênh lệch `server_calls - requests` lần lượt là 0 ở `fault=0`, 25 ở `fault=0.05` và 90 ở `fault=0.2`. Chênh lệch bằng số retry vì cả ba lần có 0 cache hit. Ở `fault=0.2`, workflow gửi 334 request, ít hơn 8 so với 342 ở `fault=0`, do CLI kết thúc case sớm khi một tool hết lượt.
+- Ở `fault=0.2`, các tool hết lượt là `get_payments` ở `L3A_MOCK_005`, `get_order` ở `L3A_MOCK_022`, `get_shipment` ở `L3A_MOCK_032` và `get_refunds` ở `L3A_MOCK_067`. Cả bốn case chuyển sang `insufficient_evidence` với confidence 0.2 và đề xuất hoàn 0 BRL. Lần `final` ở mức lỗi 0 có 0 fallback do lỗi tool.
 
 ## 2. Naive so với resilient (`day24 simulate`)
 
@@ -52,7 +52,7 @@ Trong `server_503_twice`, bản naive dừng ở lượt gọi đầu tiên vì 
 
 Khách nói đã trả tiền và chưa nhận được phản hồi. Order agent gọi `get_order` với ID trong case và nhận `found=false`. Verifier ghi `ORDER_NOT_FOUND`. Kết luận là `insufficient_evidence`, confidence 0.2 và hoàn 0 BRL.
 
-Ref của `get_order` trong lần chạy cuối: <điền từ tool_result_consumed và đối chiếu output>
+Ref của `get_order` trong lần `final` là `ev_MOCK_WLGiXDQEXcRLvWEgziFJxosAU01BAO03`.
 
 ### 3.2 Xung đột ngày giao · `L3A_MOCK_021`
 
@@ -60,15 +60,27 @@ Khách báo giao trễ 22 ngày. Order agent tra `get_order` và thấy ngày gi
 
 `get_order_items` cho hạn bàn giao 04/12/2017 lúc 03:31:44. Tracking ghi bàn giao ngày 29/11/2017 lúc 18:59:01, nên kết luận là `late_delivery_logistics`, confidence 0.98. Theo `get_policy(late_delivery)`, hoàn phí vận chuyển 14.10 BRL.
 
-Refs của order, shipment, hai policy và item trong lần chạy cuối: <điền tên tool, topic theo thứ tự lần gọi và ref từ trace>
+Evidence từ lần `final` theo thứ tự ghi trong trace.
+
+- `get_order` → `ev_MOCK_bklpyshjuEIAFZnqO0VqQrkwGXAuhZzU`
+- `get_shipment` → `ev_MOCK_DzeWPdwR7v5csOwvxTrIxH2-f21M6Xcn`
+- `get_policy(data_sources)` → `ev_MOCK_LvB6jLVM_UG2xTQydI28Rw7Z1Cuztv-G`
+- `get_policy(late_delivery)` → `ev_MOCK_di9SZBSuy875ojQRP8o1qzWTYTg3bj1G`
+- `get_order_items` → `ev_MOCK_BkTNv9PJ5NxpI41TUIxdlZPoH7B4Fxpz`
 
 ### 3.3 Đơn có hai seller cùng hạn bàn giao · `L3A_MOCK_022`
 
 Khách báo trễ 11 ngày. Order agent dùng `get_order`, shipment agent dùng `get_shipment` và policy agent gọi `data_sources`. Tracking ghi giao ngày 18/05/2017, tức trễ 6 ngày so với lịch hẹn 12/05/2017. `get_order_items` cho thấy hai seller cùng hạn bàn giao 26/04/2017 lúc 21:01:54. Tracking ghi một mốc bàn giao chung là 04/05/2017 lúc 11:36:47.
 
-Ở lần chạy dev đầu, workflow trả `insufficient_evidence` khi gặp hai seller. Sau khi sửa, việc bàn giao muộn đủ để phân loại `late_delivery_seller`. Hai seller có cùng hạn được ghi trong kết quả với confidence 0.90. Tracking cấp đơn chưa cho biết seller nào giao item muộn. Nếu có mốc bàn giao theo item, có thể khoanh lại bên chịu trách nhiệm. Theo `get_policy(late_delivery)`, tổng phí hoàn là 19.21 + 13.44 = 32.65 BRL.
+Ở lần chạy `dev` đầu, workflow trả `insufficient_evidence` khi gặp hai seller. Sau khi sửa, việc bàn giao muộn đủ để phân loại `late_delivery_seller`. Hai seller có cùng hạn được ghi trong kết quả với confidence 0.90. Tracking cấp đơn chưa cho biết seller nào giao item muộn. Nếu có mốc bàn giao theo item, có thể khoanh lại bên chịu trách nhiệm. Theo `get_policy(late_delivery)`, tổng phí hoàn là 19.21 + 13.44 = 32.65 BRL.
 
-Refs của order, shipment, hai policy và item trong lần chạy cuối: <điền tên tool, topic theo thứ tự lần gọi và ref từ trace>
+Evidence từ lần `final` theo thứ tự ghi trong trace.
+
+- `get_order` → `ev_MOCK_0IRQttsmMdkec3vPidUYBvbRDnQ2dP_l`
+- `get_shipment` → `ev_MOCK_S5bA1Pu-4Ij--04OBZH35trEy2WCthil`
+- `get_policy(data_sources)` → `ev_MOCK_7aQ5PXHUrLgxxbf0Lge3NVUJqlfbljAa`
+- `get_policy(late_delivery)` → `ev_MOCK_mEOdiUN-1MX6zfuT-0D5MtsIKNXF6OM5`
+- `get_order_items` → `ev_MOCK_rdx7Syzblo3rS6kSFwDCyNR1NlzBmcVP`
 
 ## 4. Giới hạn
 
@@ -81,9 +93,9 @@ Refs của order, shipment, hai policy và item trong lần chạy cuối: <đi�
 
 ## 5. Ghi nhận hỗ trợ
 
-Codex đọc hướng dẫn, hỗ trợ viết workflow, chạy test và kiểm thử dev, soạn kiến trúc và bản nháp báo cáo. Quy tắc nghiệp vụ lấy từ `docs/GUIDE.md` và các phản hồi `get_policy` của MCP Evidence Gateway. Tham chiếu thêm `docs/mock-server.md`, `docs/resilience.md`, `RULES.md` và `SUBMISSION.md`.
+Codex đọc hướng dẫn, hỗ trợ viết workflow, chạy test và kiểm thử dev, soạn kiến trúc và đối chiếu số đo, evidence trong báo cáo. Quy tắc nghiệp vụ lấy từ `docs/GUIDE.md` và các phản hồi `get_policy` của MCP Evidence Gateway. Tham chiếu thêm `docs/mock-server.md`, `docs/resilience.md`, `RULES.md` và `SUBMISSION.md`.
 
-Trao đổi với người khác: <điền người và nội dung nếu có, hoặc xác nhận không có>
+Không có người khác hỗ trợ.
 
 ## 6. Bonus
 
